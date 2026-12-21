@@ -5,6 +5,53 @@ require_once 'conexion.php';
 $error = '';
 $exito = '';
 
+// ==========================================
+// 1. AGREGAR UN NUEVO SERVICIO
+// ==========================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'agregar_servicio') {
+    $nombre = trim($_POST['nombre'] ?? '');
+    $precio = floatval($_POST['precio'] ?? 0);
+    $ruta_foto = ''; // Valor por defecto si no suben imagen
+
+    if (empty($nombre)) {
+        $error = "Por favor ingresa el nombre del servicio.";
+    } else {
+        if (isset($_FILES['imagen_nueva']) && $_FILES['imagen_nueva']['error'] === UPLOAD_ERR_OK) {
+            $file_tmp = $_FILES['imagen_nueva']['tmp_name'];
+            $file_type = mime_content_type($file_tmp);
+
+            if (strpos($file_type, 'image/') === 0) {
+                $file_data = file_get_contents($file_tmp);
+                $ruta_foto = 'data:' . $file_type . ';base64,' . base64_encode($file_data);
+            } else {
+                $error = "Por favor selecciona un archivo de imagen válido para el nuevo servicio.";
+            }
+        } elseif (isset($_FILES['imagen_nueva']) && $_FILES['imagen_nueva']['error'] !== UPLOAD_ERR_NO_FILE) {
+            $error = "Error de PHP al subir la imagen. Código de error: " . $_FILES['imagen_nueva']['error'];
+        }
+    }
+
+    if (empty($error)) {
+        try {
+            $stmtInsert = $pdo->prepare("
+                INSERT INTO servicios (nombre, precio, foto)
+                VALUES (:nombre, :precio, :foto)
+            ");
+            $stmtInsert->execute([
+                'nombre' => $nombre,
+                'precio' => $precio,
+                'foto'   => $ruta_foto
+            ]);
+            $exito = "¡El servicio \"" . htmlspecialchars($nombre) . "\" ha sido agregado correctamente!";
+        } catch (PDOException $e) {
+            $error = "Error al agregar el servicio en la base de datos: " . $e->getMessage();
+        }
+    }
+}
+
+// ==========================================
+// 2. ACTUALIZAR SERVICIO EXISTENTE
+// ==========================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'actualizar_servicio') {
     $id_servicio = intval($_POST['id']);
     $nuevo_precio = floatval($_POST['precio']);
@@ -19,15 +66,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
         // Validar que realmente sea una imagen
         if (strpos($file_type, 'image/') === 0) {
-            // Leer el contenido binario del archivo y convertirlo a Base64 para guardarlo en la BD
             $file_data = file_get_contents($file_tmp);
             $base64_image = 'data:' . $file_type . ';base64,' . base64_encode($file_data);
             $ruta_foto = $base64_image;
         } else {
             $error = "Por favor selecciona un archivo de imagen válido.";
         }
-  } elseif (isset($_FILES[$file_input_name]) && $_FILES[$file_input_name]['error'] !== UPLOAD_ERR_NO_FILE) {
-        // Cambia esta línea temporalmente para ver el código numérico del error:
+    } elseif (isset($_FILES[$file_input_name]) && $_FILES[$file_input_name]['error'] !== UPLOAD_ERR_NO_FILE) {
         $error = "Error de PHP al subir el archivo. Código de error: " . $_FILES[$file_input_name]['error'];
     }
 
@@ -38,11 +83,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
                 SET precio = :precio, foto = :foto 
                 WHERE id = :id
             ");
-            $stmtUpdate->execute(array(
+            $stmtUpdate->execute([
                 'precio' => $nuevo_precio,
-                'foto' => $ruta_foto,
-                'id' => $id_servicio
-            ));
+                'foto'   => $ruta_foto,
+                'id'     => $id_servicio
+            ]);
             $exito = "¡El servicio ha sido actualizado correctamente!";
         } catch (PDOException $e) {
             $error = "Error al actualizar en la base de datos: " . $e->getMessage();
@@ -94,6 +139,34 @@ try {
             </div>
         <?php endif; ?>
 
+        <!-- Formulario para Agregar Nuevo Servicio -->
+        <form action="Admin_servicios.php" method="POST" enctype="multipart/form-data" style="background: #faf8f5; border: 1px solid #e2d9cc; border-radius: 12px; padding: 20px; margin-bottom: 25px;">
+            <input type="hidden" name="action" value="agregar_servicio">
+            <h3 style="font-family: 'Cormorant Garamond', serif; font-size: 1.35rem; margin: 0 0 15px 0; color: #2c2c2c;">
+                <i class="fa-solid fa-plus-circle" style="color: #b89728; margin-right: 6px;"></i> Agregar Nuevo Servicio
+            </h3>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; align-items: end;">
+                <div style="display: flex; flex-direction: column; gap: 4px;">
+                    <label style="font-size: 0.75rem; font-weight: 500; color: #8c8275;">Nombre del Servicio:</label>
+                    <input type="text" name="nombre" placeholder="Ej. Manicure en Gel" required style="width: 100%; padding: 8px; border: 1px solid #e2d9cc; border-radius: 6px; background: #fff; box-sizing: border-box;">
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 4px;">
+                    <label style="font-size: 0.75rem; font-weight: 500; color: #8c8275;">Precio ($):</label>
+                    <input type="number" step="0.01" min="0" name="precio" placeholder="Ej. 45000" required style="width: 100%; padding: 8px; border: 1px solid #e2d9cc; border-radius: 6px; background: #fff; box-sizing: border-box;">
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 4px;">
+                    <label style="font-size: 0.75rem; font-weight: 500; color: #8c8275;">Imagen (Opcional):</label>
+                    <input type="file" name="imagen_nueva" accept="image/*" style="width: 100%; padding: 6px; border: 1px solid #e2d9cc; border-radius: 6px; background: #fff; box-sizing: border-box; font-size: 0.8rem;">
+                </div>
+                <div>
+                    <button type="submit" class="btn-luxury" style="width: 100%; background: linear-gradient(135deg, #2c2c2c 0%, #4a4a4a 100%); color: white; border: none; border-radius: 6px; padding: 10px; font-weight: 600; font-size: 0.85rem; cursor: pointer;">
+                        <i class="fa-solid fa-plus"></i> Agregar Servicio
+                    </button>
+                </div>
+            </div>
+        </form>
+
+        <!-- Listado de Servicios Existentes -->
         <div class="services-admin-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px;">
             <?php if (empty($servicios_db)): ?>
                 <p style="color: #8c8275; grid-column: 1 / -1; text-align: center;">No hay servicios registrados.</p>
@@ -102,10 +175,10 @@ try {
                     <form action="Admin_servicios.php" method="POST" enctype="multipart/form-data" class="service-admin-item" style="background: #faf8f5; border: 1px solid #e2d9cc; border-radius: 12px; padding: 15px; display: flex; flex-direction: column; gap: 12px;">
                         <input type="hidden" name="action" value="actualizar_servicio">
                         <input type="hidden" name="id" value="<?php echo $serv['id']; ?>">
-                        <input type="hidden" name="foto_actual" value="<?php echo htmlspecialchars($serv['foto']); ?>">
+                        <input type="hidden" name="foto_actual" value="<?php echo htmlspecialchars($serv['foto'] ?? ''); ?>">
 
                         <div style="display: flex; align-items: center; gap: 12px;">
-                            <img src="<?php echo htmlspecialchars($serv['foto']); ?>" alt="Servicio" style="width: 55px; height: 55px; object-fit: cover; border-radius: 8px; border: 1px solid #e2d9cc;" onerror="this.src='https://via.placeholder.com/150?text=Error'">
+                            <img src="<?php echo htmlspecialchars($serv['foto'] ?? ''); ?>" alt="Servicio" style="width: 55px; height: 55px; object-fit: cover; border-radius: 8px; border: 1px solid #e2d9cc;" onerror="this.src='https://via.placeholder.com/150?text=Sin+Foto'">
                             <div>
                                 <span style="font-size: 0.9rem; font-weight: 600; color: #2c2c2c; display: block;"><?php echo htmlspecialchars($serv['nombre']); ?></span>
                                 <span style="font-size: 0.75rem; color: #8c8275;">ID: #<?php echo $serv['id']; ?></span>
