@@ -22,18 +22,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if ($clienta) {
                 $_SESSION['clienta_id'] = $clienta['id'];
-                
+
                 // Opcional: Actualizar el teléfono por si lo cambió o estaba en 'No registrado'
                 if (!empty($telefono)) {
                     $updateTel = $pdo->prepare("UPDATE usuarios SET telefono = :telefono WHERE id = :id");
                     $updateTel->execute(['telefono' => $telefono, 'id' => $clienta['id']]);
                 }
             } else {
-                // 2. Si no existe, se registra automáticamente en la tabla usuarios incluyedo el teléfono
+                // 2. Si no existe, se registra automáticamente en la tabla usuarios incluyendo el teléfono
                 $insertStmt = $pdo->prepare("INSERT INTO usuarios (nombre, telefono, fnacimiento, rol) VALUES (:nombre, :telefono, :fnacimiento, 'clienta') RETURNING id");
                 $insertStmt->execute([
-                    'nombre' => $nombre, 
-                    'telefono' => !empty($telefono) ? $telefono : 'No registrado', 
+                    'nombre' => $nombre,
+                    'telefono' => !empty($telefono) ? $telefono : 'No registrado',
                     'fnacimiento' => $fnacimiento
                 ]);
                 $nuevoUsuario = $insertStmt->fetch(PDO::FETCH_ASSOC);
@@ -52,10 +52,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error_db = "Error al conectar con la base de datos: " . $e->getMessage();
         }
     } else {
+        error_log('DEBUG CLIENTA (POST vacio) -> keys=' . implode(',', array_keys($_POST)) . ' nombre=' . var_export($nombre, true) . ' fnacimiento=' . var_export($fnacimiento, true));
         header("Location: index.php");
         exit();
     }
 }
+
+// Diagnóstico temporal antes del guardia de sesión (quitar al terminar)
+error_log('DEBUG CLIENTA -> method=' . $_SERVER['REQUEST_METHOD']
+    . ' post_keys=' . implode(',', array_keys($_POST))
+    . ' logged=' . var_export($_SESSION['clienta_logged'] ?? null, true)
+    . ' err=' . $error_db);
 
 // Seguridad: Si intentan entrar por la URL sin iniciar sesión
 if (!isset($_SESSION['clienta_logged']) || $_SESSION['clienta_logged'] !== true) {
