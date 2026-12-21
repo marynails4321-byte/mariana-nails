@@ -91,6 +91,9 @@ if (isset($_GET['cambiar_estado']) && isset($_GET['id_cita'])) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accion']) && $_POST['accion'] === 'agendar_cita_manual') {
     $tab_activa = 'citas';
     $clienta_id_cita = intval($_POST['clienta_id'] ?? 0);
+    $nombre_clienta_manual = trim($_POST['nombre_clienta_manual'] ?? '');
+    $telefono_clienta_manual = trim($_POST['telefono_clienta_manual'] ?? '');
+    $fnac_clienta_manual = trim($_POST['fnac_clienta_manual'] ?? '');
     $servicio_manual = trim($_POST['servicio_manual'] ?? '');
     $precio_manual = floatval($_POST['precio_manual'] ?? 0);
     $fecha_manual = trim($_POST['fecha_cita'] ?? date('Y-m-d'));
@@ -102,11 +105,51 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accion']) && $_POST['
         $hora_manual .= ':00';
     }
 
-    if ($clienta_id_cita > 0 && $servicio_manual !== '' && $fecha_manual !== '') {
+    if (($clienta_id_cita > 0 || $nombre_clienta_manual !== '') && $servicio_manual !== '' && $fecha_manual !== '') {
         try {
-            $stmtTel = $pdo->prepare("SELECT telefono FROM usuarios WHERE id = :id");
-            $stmtTel->execute(['id' => $clienta_id_cita]);
-            $telClienta = $stmtTel->fetchColumn() ?: 'No registrado';
+            $pdo->beginTransaction();
+
+            $telClienta = 'No registrado';
+            $nombreClientaConfirmado = $nombre_clienta_manual;
+
+            if ($clienta_id_cita > 0) {
+                $stmtClienta = $pdo->prepare("SELECT nombre, telefono FROM usuarios WHERE id = :id AND rol = 'clienta'");
+                $stmtClienta->execute(['id' => $clienta_id_cita]);
+                $filaClienta = $stmtClienta->fetch(PDO::FETCH_ASSOC);
+
+                if ($filaClienta) {
+                    $nombreClientaConfirmado = $filaClienta['nombre'];
+                    $telClienta = !empty($filaClienta['telefono']) ? $filaClienta['telefono'] : 'No registrado';
+                } else {
+                    $clienta_id_cita = 0;
+                }
+            }
+
+            if ($clienta_id_cita <= 0) {
+                $stmtBuscar = $pdo->prepare("SELECT id, telefono FROM usuarios WHERE LOWER(TRIM(nombre)) = LOWER(TRIM(:nombre)) AND rol = 'clienta' LIMIT 1");
+                $stmtBuscar->execute(['nombre' => $nombre_clienta_manual]);
+                $existente = $stmtBuscar->fetch(PDO::FETCH_ASSOC);
+
+                if ($existente) {
+                    $clienta_id_cita = intval($existente['id']);
+                    $telClienta = !empty($existente['telefono']) ? $existente['telefono'] : 'No registrado';
+                } else {
+                    $telClienta = $telefono_clienta_manual !== '' ? $telefono_clienta_manual : 'No registrado';
+                    $fnacFinal = $fnac_clienta_manual !== '' ? $fnac_clienta_manual : '2000-01-01';
+
+                    $stmtNueva = $pdo->prepare("
+                        INSERT INTO usuarios (nombre, telefono, fnacimiento, rol)
+                        VALUES (:nombre, :telefono, :fnac, 'clienta')
+                        RETURNING id
+                    ");
+                    $stmtNueva->execute([
+                        'nombre'   => $nombre_clienta_manual,
+                        'telefono' => $telClienta,
+                        'fnac'     => $fnacFinal
+                    ]);
+                    $clienta_id_cita = intval($stmtNueva->fetchColumn());
+                }
+            }
 
             $stmtCitaManual = $pdo->prepare("
                 INSERT INTO citas (clienta_id, servicio, adicional, telefono, fecha_cita, hora, estado)
@@ -120,12 +163,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['accion']) && $_POST['
                 'fecha_cita' => $fecha_manual,
                 'hora'       => $hora_manual
             ]);
-            $mensaje_exito = "¡Cita manual agendada para \"" . htmlspecialchars($servicio_manual) . "\" ($" . number_format($precio_manual, 2) . ")!";
+
+            $pdo->commit();
+            $mensaje_exito = "¡Cita manual agendada para " . htmlspecialchars($nombreClientaConfirmado) . " — \"" . htmlspecialchars($servicio_manual) . "\" ($" . number_format($precio_manual, 2) . ")!";
         } catch (PDOException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             $error_db = "Error al agendar la cita manual: " . $e->getMessage();
         }
     } else {
-        $error_db = "Selecciona una clienta, escribe el servicio y la fecha.";
+        $error_db = "Selecciona o escribe el nombre de la clienta, el servicio y la fecha.";
     }
 }
 
@@ -316,38 +364,55 @@ try {
         <div id="citas-section" class="tab-content <?php echo $tab_activa !== 'clientas' ? 'active' : ''; ?>">
             <div class="section-flex-header">
                 <h3 class="section-title">Próximos Turnos Agendados</h3>
-                <span class="section-hint">Agenda manual, estados y valores adicionales</span>
+                <span class="section-hint">Agenda manual (clienta existente o nueva), estados y valores adicionales</span>
             </div>
 
-            <!-- Formulario para Agendar Cita Manual -->
+            <!-- Formulario para Agendar Cita Manual (con opción de clienta nueva) -->
             <div style="background: #faf7f2; padding: 15px 20px; border-radius: 8px; border: 1px solid var(--luxury-border); margin-bottom: 20px;">
                 <form action="admin.php" method="POST" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; align-items: end;">
                     <input type="hidden" name="accion" value="agendar_cita_manual">
-                    <div>
-                        <label style="display: block; font-size: 0.8rem; color: var(--luxury-muted); margin-bottom: 5px;">Clienta *</label>
-                        <select name="clienta_id" required style="width: 100%; padding: 8px; border: 1px solid var(--luxury-border); border-radius: 6px; font-size: 0.9rem; background: #fff; box-sizing: border-box;">
-                            <option value="">Selecciona...</option>
+                    <input type="hidden" id="clienta_id_hidden" name="clienta_id" value="">
+
+                    <div style="grid-column: span 2;">
+                        <label style="display: block; font-size: 0.8rem; color: var(--luxury-muted); margin-bottom: 5px;">Clienta (selecciona o escribe nueva) *</label>
+                        <input type="text" id="nombre_clienta_manual" name="nombre_clienta_manual" list="lista_clientas" placeholder="Ej. Camila Gómez o elige de la lista" required oninput="syncClientaId(this.value)" style="width: 100%; padding: 8px; border: 1px solid var(--luxury-border); border-radius: 6px; font-size: 0.9rem; background: #fff; box-sizing: border-box;">
+                        <datalist id="lista_clientas">
                             <?php foreach ($clientas as $c): ?>
-                                <option value="<?php echo $c['id']; ?>"><?php echo htmlspecialchars($c['nombre']); ?></option>
+                                <option data-id="<?php echo $c['id']; ?>" value="<?php echo htmlspecialchars($c['nombre']); ?>"></option>
                             <?php endforeach; ?>
-                        </select>
+                        </datalist>
                     </div>
+
+                    <div>
+                        <label style="display: block; font-size: 0.8rem; color: var(--luxury-muted); margin-bottom: 5px;">Teléfono (si es nueva)</label>
+                        <input type="tel" name="telefono_clienta_manual" placeholder="Ej. 3001234567" style="width: 100%; padding: 8px; border: 1px solid var(--luxury-border); border-radius: 6px; font-size: 0.9rem; background: #fff; box-sizing: border-box;">
+                    </div>
+
+                    <div>
+                        <label style="display: block; font-size: 0.8rem; color: var(--luxury-muted); margin-bottom: 5px;">Cumpleaños (opcional)</label>
+                        <input type="date" name="fnac_clienta_manual" style="width: 100%; padding: 8px; border: 1px solid var(--luxury-border); border-radius: 6px; font-size: 0.9rem; background: #fff; box-sizing: border-box;">
+                    </div>
+
                     <div>
                         <label style="display: block; font-size: 0.8rem; color: var(--luxury-muted); margin-bottom: 5px;">Servicio *</label>
                         <input type="text" name="servicio_manual" placeholder="Ej. Press on / Semi" required style="width: 100%; padding: 8px; border: 1px solid var(--luxury-border); border-radius: 6px; font-size: 0.9rem; background: #fff; box-sizing: border-box;">
                     </div>
+
                     <div>
                         <label style="display: block; font-size: 0.8rem; color: var(--luxury-muted); margin-bottom: 5px;">Precio ($)</label>
                         <input type="number" step="0.01" min="0" name="precio_manual" placeholder="0.00" style="width: 100%; padding: 8px; border: 1px solid var(--luxury-border); border-radius: 6px; font-size: 0.9rem; background: #fff; box-sizing: border-box;">
                     </div>
+
                     <div>
                         <label style="display: block; font-size: 0.8rem; color: var(--luxury-muted); margin-bottom: 5px;">Fecha *</label>
                         <input type="date" name="fecha_cita" value="<?php echo date('Y-m-d'); ?>" required style="width: 100%; padding: 8px; border: 1px solid var(--luxury-border); border-radius: 6px; font-size: 0.9rem; background: #fff; box-sizing: border-box;">
                     </div>
+
                     <div>
                         <label style="display: block; font-size: 0.8rem; color: var(--luxury-muted); margin-bottom: 5px;">Hora</label>
                         <input type="time" name="hora_cita" value="09:00" style="width: 100%; padding: 8px; border: 1px solid var(--luxury-border); border-radius: 6px; font-size: 0.9rem; background: #fff; box-sizing: border-box;">
                     </div>
+
                     <div>
                         <button type="submit" class="btn-luxury" style="width: 100%; padding: 9px 14px; font-size: 0.85rem;">
                             <i class="fa-solid fa-calendar-plus"></i> Agendar
@@ -544,6 +609,21 @@ try {
         function toggleSelectAll(source) {
             const checkboxes = document.querySelectorAll('.checkbox-clienta');
             checkboxes.forEach(cb => cb.checked = source.checked);
+        }
+
+        function syncClientaId(valor) {
+            const hiddenInput = document.getElementById('clienta_id_hidden');
+            const options = document.querySelectorAll('#lista_clientas option');
+            const normalizado = valor.trim().toLowerCase();
+            let matchId = '';
+
+            options.forEach(opt => {
+                if (opt.value.trim().toLowerCase() === normalizado) {
+                    matchId = opt.getAttribute('data-id') || '';
+                }
+            });
+
+            hiddenInput.value = matchId;
         }
     </script>
 </body>
